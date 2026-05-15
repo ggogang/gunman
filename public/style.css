@@ -62,11 +62,13 @@ select {
 }
 
 .app {
-  width: min(100%, 776px);
+  width: min(calc(100vw / var(--ui-scale)), 860px);
   min-height: calc(100vh / var(--ui-scale));
-  margin: 0 auto;
-  padding: 24px 16px;
-  transform: scale(var(--ui-scale));
+  margin: 0;
+  padding: 24px 14px;
+  position: relative;
+  left: 50%;
+  transform: translateX(-50%) scale(var(--ui-scale));
   transform-origin: top center;
 }
 
@@ -251,7 +253,7 @@ h1 {
 
 .duel-board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
   gap: 10px;
   align-items: stretch;
 }
@@ -263,7 +265,7 @@ h1 {
   gap: 8px;
   min-width: 0;
   min-height: 210px;
-  padding: 12px;
+  padding: 12px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
@@ -459,7 +461,8 @@ h1 {
   width: 94px;
   height: 108px;
   align-self: center;
-  justify-self: center;
+  justify-self: start;
+  margin-left: max(0px, calc((100% - 130px) / 2));
 }
 
 .fighter-preview {
@@ -545,6 +548,9 @@ h1 {
 }
 
 .art-opponent {
+  justify-self: end;
+  margin-right: max(0px, calc((100% - 130px) / 2));
+  margin-left: 0;
   transform: scaleX(-1);
 }
 
@@ -1174,7 +1180,7 @@ h1 {
 
 @media (max-width: 360px) {
   .app {
-    padding-inline: 12px;
+    padding-inline: 10px;
   }
 
   .actions,
@@ -1199,7 +1205,7 @@ h1 {
   }
 
   .duel-board {
-    grid-template-columns: minmax(0, 1fr) 54px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr);
   }
 
   .fighter-card {
@@ -1208,13 +1214,13 @@ h1 {
   }
 
   .fighter {
-    width: 76px;
-    height: 96px;
-    transform: scale(0.86);
+    width: 94px;
+    height: 108px;
+    transform: none;
   }
 
   .art-opponent {
-    transform: scaleX(-1) scale(0.86);
+    transform: scaleX(-1);
   }
 
   .arena {
@@ -1222,9 +1228,9 @@ h1 {
   }
 
   .vs {
-    width: 44px;
-    height: 44px;
-    font-size: 14px;
+    width: 38px;
+    height: 38px;
+    font-size: 12px;
   }
 
   .last-action {
