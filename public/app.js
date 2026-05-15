@@ -49,6 +49,7 @@ let lastChatId = null;
 let currentUser = null;
 let randomMatchTicket = null;
 let randomMatchTimer = null;
+let roundTimer = null;
 
 const actionMarks = {
   장전: "장전",
@@ -158,6 +159,10 @@ function clearSession() {
   if (events) {
     events.close();
     events = null;
+  }
+  if (roundTimer) {
+    clearInterval(roundTimer);
+    roundTimer = null;
   }
 }
 
@@ -293,8 +298,44 @@ function render(state) {
   renderChat(state);
   updateChatBubble(state);
   updateEmote(state);
+  updateRoundTimer(state);
   restartBtn.classList.toggle("hidden", state.status !== "gameover");
+  updateRestartButton(state, opponent);
   updateActionButtons(state);
+}
+
+function updateRoundTimer(state) {
+  if (roundTimer) clearInterval(roundTimer);
+
+  const roundLabel = document.querySelector("#roundLabel");
+  if (state.status !== "playing" || !state.turnDeadline) {
+    roundLabel.textContent = `${state.round}라운드`;
+    return;
+  }
+
+  const renderTime = () => {
+    const seconds = Math.max(0, Math.ceil((state.turnDeadline - Date.now()) / 1000));
+    roundLabel.textContent = `${state.round}라운드 · ${seconds}초`;
+  };
+  renderTime();
+  roundTimer = setInterval(renderTime, 250);
+}
+
+function updateRestartButton(state, opponent) {
+  if (state.status !== "gameover") {
+    restartBtn.disabled = false;
+    restartBtn.textContent = "다시 시작";
+    return;
+  }
+
+  if (state.you.restartReady) {
+    restartBtn.disabled = true;
+    restartBtn.textContent = opponent && !opponent.restartReady ? "상대 대기 중" : "준비 완료";
+    return;
+  }
+
+  restartBtn.disabled = false;
+  restartBtn.textContent = opponent && opponent.restartReady ? "나도 다시 시작" : "다시 시작";
 }
 
 function renderChat(state) {
@@ -381,6 +422,12 @@ function updateDuel(state, opponent) {
     const myDead = state.result.loserId === state.you.id;
     const opponentDead = opponent && state.result.loserId === opponent.id;
     const deathClass = state.result.defeatBy === "gas" ? "dead-gas" : "dead-gun";
+    const deathText = {
+      gas: "가스에 당함",
+      gun: "총에 맞음",
+      timeout: "시간 초과",
+      leave: "나감"
+    }[state.result.defeatBy] || "패배";
 
     myCard.classList.toggle("winner", myWon);
     opponentCard.classList.toggle("winner", opponentWon);
@@ -388,11 +435,11 @@ function updateDuel(state, opponent) {
     opponentCard.classList.toggle("dead", opponentDead);
     if (myDead) {
       myCard.classList.add(deathClass);
-      document.querySelector("#myDeathLabel").textContent = state.result.defeatBy === "gas" ? "가스에 당함" : "총에 맞음";
+      document.querySelector("#myDeathLabel").textContent = deathText;
     }
     if (opponentDead) {
       opponentCard.classList.add(deathClass);
-      document.querySelector("#opponentDeathLabel").textContent = state.result.defeatBy === "gas" ? "가스에 당함" : "총에 맞음";
+      document.querySelector("#opponentDeathLabel").textContent = deathText;
     }
   }
 }

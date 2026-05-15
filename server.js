@@ -117,8 +117,7 @@ function publicUser(user) {
     nickname: user.nickname,
     score: user.score,
     wins: user.wins,
-    losses: user.losses,
-    draws: user.draws
+    losses: user.losses
   };
 }
 
@@ -197,7 +196,7 @@ function makePlayer(user, appearance) {
     name: user ? user.nickname : "AI",
     appearance: sanitizeAppearance(appearance),
     score: user ? user.score : 1000,
-      stats: user ? { wins: user.wins, losses: user.losses } : { wins: 0, losses: 0 },
+    stats: { wins: 0, losses: 0 },
     bullets: 0,
     choice: null
   };
@@ -218,6 +217,7 @@ function publicState(room, playerId) {
     round: room.round,
     message: room.message,
     result: room.result,
+    turnDeadline: room.turnDeadline,
     chatMessages: room.chatMessages,
     emote: room.emote,
     you: you
@@ -229,7 +229,8 @@ function publicState(room, playerId) {
           stats: you.stats,
           bullets: you.bullets,
           connected: you.clients.size > 0,
-          ready: Boolean(you.choice)
+          ready: Boolean(you.choice),
+          restartReady: room.restartRequests.has(you.id)
         }
       : null,
     players: room.players.map(player => ({
@@ -240,7 +241,8 @@ function publicState(room, playerId) {
       stats: player.stats,
       bullets: player.bullets,
       connected: player.clients.size > 0,
-      ready: Boolean(player.choice)
+      ready: Boolean(player.choice),
+      restartReady: room.restartRequests.has(player.id)
     }))
   };
 }
@@ -249,12 +251,16 @@ function makeRoom({ code, status, message, players }) {
   return {
     code,
     createdAt: Date.now(),
+    waitingSince: status === "waiting" ? Date.now() : null,
     status,
     round: 1,
     message,
     result: null,
     chatMessages: [],
     emote: null,
+    restartRequests: new Set(),
+    turnDeadline: null,
+    turnTimer: null,
     players
   };
 }
@@ -265,13 +271,14 @@ function makeMatchedRoom(waiter, challenger) {
   const p2 = makePlayer(challenger.user, challenger.appearance);
   p1.clients = new Set();
   p2.clients = new Set();
-  const room = makeRoom({
-    code,
-    status: "playing",
-    message: "1라운드 행동을 선택하세요.",
-    players: [p1, p2]
-  });
-  rooms.set(code, room);
+      const room = makeRoom({
+        code,
+        status: "playing",
+        message: "1라운드 행동을 선택하세요.",
+        players: [p1, p2]
+      });
+      rooms.set(code, room);
+      startTurnTimer(room);
   return {
     room,
     p1,
@@ -307,6 +314,44 @@ function broadcast(room) {
   }
 }
 
+function clearTurnTimer(room) {
+  if (room.turnTimer) clearTimeout(room.turnTimer);
+  room.turnTimer = null;
+  room.turnDeadline = null;
+}
+
+function startTurnTimer(room) {
+  clearTurnTimer(room);
+  if (room.status !== "playing") return;
+  room.turnDeadline = Date.now() + 15_000;
+  room.turnTimer = setTimeout(() => {
+    handleTurnTimeout(room.code).catch(error => {
+      console.error("턴 시간초과 처리 실패:", error);
+    });
+  }, 15_000);
+}
+
+function deleteRoom(room) {
+  clearTurnTimer(room);
+  for (const player of room.players) {
+    for (const client of player.clients || []) {
+      client.end();
+    }
+  }
+  rooms.delete(room.code);
+}
+
+function cleanupIdleRooms() {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    const humanPlayers = room.players.filter(player => !player.isAi);
+    const aiRoom = room.players.some(player => player.isAi);
+    if (!aiRoom && room.status === "waiting" && humanPlayers.length === 1 && room.waitingSince && now - room.waitingSince >= 180_000) {
+      deleteRoom(room);
+    }
+  }
+}
+
 function findRoomAndPlayer(code, playerId) {
   const room = rooms.get(String(code || "").trim());
   if (!room) return {};
@@ -315,14 +360,18 @@ function findRoomAndPlayer(code, playerId) {
 }
 
 function resetRoom(room) {
+  clearTurnTimer(room);
   room.status = room.players.length === 2 ? "playing" : "waiting";
+  room.waitingSince = room.status === "waiting" ? Date.now() : null;
   room.round = 1;
   room.message = room.status === "playing" ? "1라운드 행동을 선택하세요." : "상대가 들어오기를 기다리는 중입니다.";
   room.result = null;
+  room.restartRequests.clear();
   for (const player of room.players) {
     player.bullets = 0;
     player.choice = null;
   }
+  startTurnTimer(room);
   broadcast(room);
 }
 
@@ -357,18 +406,96 @@ function removePlayer(room, player) {
   room.players = room.players.filter(item => item !== player);
 
   if (room.players.length === 0 || room.players.every(item => item.isAi)) {
-    rooms.delete(room.code);
+    deleteRoom(room);
     return;
   }
 
   room.status = room.players.length === 2 ? "playing" : "waiting";
+  room.waitingSince = room.status === "waiting" ? Date.now() : null;
   room.round = 1;
   room.result = null;
+  room.restartRequests.clear();
   room.message = room.status === "playing" ? "1라운드 행동을 선택하세요." : "상대가 나갔습니다. 새 상대를 기다리는 중입니다.";
   for (const remaining of room.players) {
     remaining.choice = null;
     remaining.bullets = 0;
   }
+  startTurnTimer(room);
+  broadcast(room);
+}
+
+async function applyWin(room, winner, loser) {
+  winner.stats.wins += 1;
+  loser.stats.losses += 1;
+  const rankedGame = !room.players.some(player => player.isAi);
+  if (rankedGame) {
+    const [nextWinner, nextLoser] = await Promise.all([
+      updateUserScore(winner.userId, 10, "wins"),
+      updateUserScore(loser.userId, -10, "losses")
+    ]);
+    if (nextWinner) winner.score = nextWinner.score;
+    if (nextLoser) loser.score = nextLoser.score;
+  }
+}
+
+async function handleTurnTimeout(code) {
+  const room = rooms.get(code);
+  if (!room || room.status !== "playing") return;
+
+  const pending = room.players.filter(player => !player.choice);
+  if (!pending.length) return;
+
+  clearTurnTimer(room);
+
+  const ai = room.players.find(player => player.isAi);
+  if (pending.length === room.players.length && ai) {
+    const loser = room.players.find(player => !player.isAi);
+    await applyWin(room, ai, loser);
+    room.result = {
+      round: room.round,
+      p1: { id: room.players[0].id, name: room.players[0].name, action: room.players[0] === loser ? "시간초과" : "승리" },
+      p2: { id: room.players[1].id, name: room.players[1].name, action: room.players[1] === loser ? "시간초과" : "승리" },
+      winnerId: ai.id,
+      loserId: loser.id,
+      defeatBy: "timeout"
+    };
+    room.status = "gameover";
+    room.restartRequests.clear();
+    room.message = `${loser.name} 시간초과! AI 승리!`;
+    broadcast(room);
+    return;
+  }
+
+  if (pending.length === room.players.length) {
+    room.result = {
+      round: room.round,
+      p1: { id: room.players[0].id, name: room.players[0].name, action: "시간초과" },
+      p2: { id: room.players[1].id, name: room.players[1].name, action: "시간초과" },
+      winnerId: null,
+      loserId: null,
+      defeatBy: "timeout"
+    };
+    room.status = "gameover";
+    room.restartRequests.clear();
+    room.message = "양쪽 모두 시간초과로 게임이 종료됐습니다.";
+    broadcast(room);
+    return;
+  }
+
+  const loser = pending[0];
+  const winner = room.players.find(player => player !== loser);
+  await applyWin(room, winner, loser);
+  room.result = {
+    round: room.round,
+    p1: { id: room.players[0].id, name: room.players[0].name, action: room.players[0] === loser ? "시간초과" : "승리" },
+    p2: { id: room.players[1].id, name: room.players[1].name, action: room.players[1] === loser ? "시간초과" : "승리" },
+    winnerId: winner.id,
+    loserId: loser.id,
+    defeatBy: "timeout"
+  };
+  room.status = "gameover";
+  room.restartRequests.clear();
+  room.message = `${loser.name} 시간초과! ${winner.name} 승리!`;
   broadcast(room);
 }
 
@@ -445,31 +572,22 @@ async function resolveRound(room) {
   if (p1Wins && p2Wins) {
     room.round += 1;
     room.message = `공격이 동시에 상쇄됐습니다. ${room.round}라운드 행동을 선택하세요.`;
+    startTurnTimer(room);
     return;
   }
 
   if (p1Wins || p2Wins) {
-    winner.stats.wins += 1;
-    loser.stats.losses += 1;
-    const [nextWinner, nextLoser] = await Promise.all([
-      updateUserScore(winner.userId, 10, "wins"),
-      updateUserScore(loser.userId, -10, "losses")
-    ]);
-    if (nextWinner) {
-      winner.score = nextWinner.score;
-      winner.stats = { wins: nextWinner.wins, losses: nextWinner.losses };
-    }
-    if (nextLoser) {
-      loser.score = nextLoser.score;
-      loser.stats = { wins: nextLoser.wins, losses: nextLoser.losses };
-    }
+    clearTurnTimer(room);
+    await applyWin(room, winner, loser);
     room.status = "gameover";
+    room.restartRequests.clear();
     room.message = `${p1Wins ? p1.name : p2.name} 승리!`;
     return;
   }
 
   room.round += 1;
   room.message = `${room.round}라운드 행동을 선택하세요.`;
+  startTurnTimer(room);
 }
 
 async function handleApi(req, res) {
@@ -533,7 +651,7 @@ async function handleApi(req, res) {
       return sendJson(res, 200, { user: publicUser(user) });
     }
 
-      if (req.method === "GET" && req.url === "/api/rankings") {
+    if (req.method === "GET" && req.url === "/api/rankings") {
       requireDb();
       const result = await db.query(
         "SELECT nickname, score, wins, losses FROM users ORDER BY score DESC, wins DESC, nickname ASC LIMIT 10"
@@ -609,6 +727,7 @@ async function handleApi(req, res) {
       });
       player.clients = new Set();
       rooms.set(code, room);
+      startTurnTimer(room);
       return sendJson(res, 201, { code, playerId: player.id });
     }
 
@@ -624,7 +743,9 @@ async function handleApi(req, res) {
       player.clients = new Set();
       room.players.push(player);
       room.status = "playing";
+      room.waitingSince = null;
       room.message = "1라운드 행동을 선택하세요.";
+      startTurnTimer(room);
       broadcast(room);
       return sendJson(res, 200, { code: room.code, playerId: player.id });
     }
@@ -672,6 +793,33 @@ async function handleApi(req, res) {
       const body = await readBody(req);
       const { room, player } = findRoomAndPlayer(body.code, body.playerId);
       if (!room || !player) return sendJson(res, 200, { ok: true });
+
+      if (room.status === "playing") {
+        const opponent = room.players.find(item => item !== player);
+        if (opponent) {
+          clearTurnTimer(room);
+          await applyWin(room, opponent, player);
+          room.result = {
+            round: room.round,
+            p1: { id: room.players[0].id, name: room.players[0].name, action: room.players[0] === player ? "나감" : "승리" },
+            p2: { id: room.players[1].id, name: room.players[1].name, action: room.players[1] === player ? "나감" : "승리" },
+            winnerId: opponent.id,
+            loserId: player.id,
+            defeatBy: "leave"
+          };
+          room.status = "gameover";
+          room.restartRequests.clear();
+          room.message = `${player.name} 나감! ${opponent.name} 승리!`;
+          broadcast(room);
+          if (opponent.isAi) {
+            deleteRoom(room);
+          } else {
+            room.players = room.players.filter(item => item !== player);
+          }
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
       removePlayer(room, player);
       return sendJson(res, 200, { ok: true });
     }
@@ -680,7 +828,17 @@ async function handleApi(req, res) {
       const body = await readBody(req);
       const { room, player } = findRoomAndPlayer(body.code, body.playerId);
       if (!room || !player) return sendJson(res, 404, { error: "참가 정보를 찾을 수 없습니다." });
-      resetRoom(room);
+      if (room.status !== "gameover") return sendJson(res, 409, { error: "아직 다시 시작할 수 없습니다." });
+
+      room.restartRequests.add(player.id);
+      const humanPlayers = room.players.filter(item => !item.isAi);
+      const everyoneReady = humanPlayers.every(item => room.restartRequests.has(item.id));
+      if (everyoneReady) {
+        resetRoom(room);
+      } else {
+        room.message = `${player.name} 다시 시작 준비 완료. 상대를 기다리는 중입니다.`;
+        broadcast(room);
+      }
       return sendJson(res, 200, { ok: true });
     }
 
@@ -752,6 +910,7 @@ const server = http.createServer((req, res) => {
 
 initDb()
   .then(() => {
+    setInterval(cleanupIdleRooms, 30_000);
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`총알맨 서버 실행: http://localhost:${PORT}`);
     });
