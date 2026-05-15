@@ -16,6 +16,10 @@ const roomList = document.querySelector("#roomList");
 const copyBtn = document.querySelector("#copyBtn");
 const leaveBtn = document.querySelector("#leaveBtn");
 const restartBtn = document.querySelector("#restartBtn");
+const chatMessages = document.querySelector("#chatMessages");
+const chatInput = document.querySelector("#chatInput");
+const chatSendBtn = document.querySelector("#chatSendBtn");
+const emoteButtons = document.querySelector("#emoteButtons");
 const actionButtons = [...document.querySelectorAll("[data-action]")];
 const myCard = document.querySelector("#myCard");
 const opponentCard = document.querySelector("#opponentCard");
@@ -26,6 +30,7 @@ let events = null;
 let currentState = null;
 let lastResultRound = 0;
 let roomListTimer = null;
+let lastEmoteId = null;
 
 const actionMarks = {
   장전: "장전",
@@ -229,8 +234,36 @@ function render(state) {
   applyAppearance(myCard, you.appearance);
   applyAppearance(opponentCard, opponent ? opponent.appearance : { color: "cyan", shape: "round" });
   updateDuel(state, opponent);
+  renderChat(state);
+  updateEmote(state);
   restartBtn.classList.toggle("hidden", state.status !== "gameover");
   updateActionButtons(state);
+}
+
+function renderChat(state) {
+  if (!state.chatMessages.length) {
+    chatMessages.innerHTML = '<p class="empty-chat">아직 채팅이 없습니다.</p>';
+    return;
+  }
+
+  chatMessages.innerHTML = state.chatMessages.map(message => `
+    <p class="chat-message ${message.playerId === state.you.id ? "mine" : ""}">
+      <strong>${escapeHtml(message.name)}</strong>
+      <span>${escapeHtml(message.text)}</span>
+    </p>
+  `).join("");
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function updateEmote(state) {
+  if (!state.emote || state.emote.id === lastEmoteId) return;
+  lastEmoteId = state.emote.id;
+
+  const targetCard = state.emote.playerId === state.you.id ? myCard : opponentCard;
+  targetCard.dataset.emote = state.emote.value;
+  targetCard.classList.remove("show-emote");
+  void targetCard.offsetWidth;
+  targetCard.classList.add("show-emote");
 }
 
 function ammoDots(count) {
@@ -382,6 +415,30 @@ async function restart() {
   }
 }
 
+async function sendChat() {
+  if (!session) return;
+  const text = chatInput.value.trim();
+  if (!text) return;
+
+  chatInput.value = "";
+  gameError.textContent = "";
+  try {
+    await api("/api/chat", { ...session, text });
+  } catch (error) {
+    gameError.textContent = error.message;
+  }
+}
+
+async function sendEmote(emote) {
+  if (!session) return;
+  gameError.textContent = "";
+  try {
+    await api("/api/emote", { ...session, emote });
+  } catch (error) {
+    gameError.textContent = error.message;
+  }
+}
+
 async function leaveRoom() {
   if (!session) {
     showLobby();
@@ -403,6 +460,7 @@ joinBtn.addEventListener("click", joinRoom);
 refreshRoomsBtn.addEventListener("click", loadRoomList);
 restartBtn.addEventListener("click", restart);
 leaveBtn.addEventListener("click", leaveRoom);
+chatSendBtn.addEventListener("click", sendChat);
 copyBtn.addEventListener("click", async () => {
   if (!currentState) return;
   await navigator.clipboard.writeText(currentState.code);
@@ -415,6 +473,18 @@ copyBtn.addEventListener("click", async () => {
 for (const button of actionButtons) {
   button.addEventListener("click", () => chooseAction(button.dataset.action));
 }
+
+emoteButtons.addEventListener("click", event => {
+  const button = event.target.closest("[data-emote]");
+  if (!button) return;
+  sendEmote(button.dataset.emote);
+});
+
+chatInput.addEventListener("keydown", event => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  sendChat();
+});
 
 roomList.addEventListener("click", event => {
   const button = event.target.closest("[data-room-code]");

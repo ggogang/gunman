@@ -306,6 +306,14 @@ h1 {
   pointer-events: none;
 }
 
+.fighter-card.show-emote::after {
+  content: attr(data-emote);
+  top: 28px;
+  color: var(--accent);
+  font-size: 34px;
+  animation: emote-pop 1s ease-out;
+}
+
 .fighter-card.ready {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px rgb(230 180 34 / 0.25), 0 0 24px rgb(230 180 34 / 0.12);
@@ -845,6 +853,76 @@ h1 {
   position: absolute;
 }
 
+.social-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.emote-buttons {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+.emote-buttons button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  font-size: 20px;
+}
+
+.chat-messages {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 108px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #141819;
+}
+
+.chat-message {
+  display: grid;
+  gap: 2px;
+  max-width: 82%;
+  justify-self: start;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  line-height: 1.3;
+}
+
+.chat-message.mine {
+  justify-self: end;
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel-2));
+}
+
+.chat-message strong {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.chat-message span {
+  overflow-wrap: anywhere;
+}
+
+.empty-chat {
+  color: var(--muted);
+}
+
+.chat-row {
+  display: grid;
+  grid-template-columns: 1fr 82px;
+  gap: 8px;
+}
+
 .icon-mask::before {
   inset: 7px 4px 9px;
   border: 4px solid #8fc0ff;
@@ -903,6 +981,23 @@ h1 {
   100% {
     opacity: 1;
     transform: translateX(-50%) scale(1);
+  }
+}
+
+@keyframes emote-pop {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(16px) scale(0.65);
+  }
+
+  25% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-8px) scale(1.1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-34px) scale(1);
   }
 }
 
@@ -1079,6 +1174,10 @@ h1 {
 
   .action span {
     font-size: 21px;
+  }
+
+  .emote-buttons {
+    grid-template-columns: repeat(3, 1fr);
   }
 
   .fighter-card::after {

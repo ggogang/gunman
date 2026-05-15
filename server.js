@@ -18,6 +18,7 @@ const ACTIONS = {
 
 const APPEARANCE_COLORS = new Set(["cyan", "red", "yellow", "purple"]);
 const APPEARANCE_SHAPES = new Set(["round", "square", "slim"]);
+const EMOTES = new Set(["👍", "😂", "😡", "😱", "🔥", "GG"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -100,6 +101,8 @@ function publicState(room, playerId) {
     round: room.round,
     message: room.message,
     result: room.result,
+    chatMessages: room.chatMessages,
+    emote: room.emote,
     you: you
       ? {
           id: you.id,
@@ -120,6 +123,20 @@ function publicState(room, playerId) {
       connected: player.clients.size > 0,
       ready: Boolean(player.choice)
     }))
+  };
+}
+
+function makeRoom({ code, status, message, players }) {
+  return {
+    code,
+    createdAt: Date.now(),
+    status,
+    round: 1,
+    message,
+    result: null,
+    chatMessages: [],
+    emote: null,
+    players
   };
 }
 
@@ -168,6 +185,33 @@ function resetRoom(room) {
     player.choice = null;
   }
   broadcast(room);
+}
+
+function addChatMessage(room, player, text) {
+  const cleanText = String(text || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  if (!cleanText) return false;
+
+  room.chatMessages.push({
+    id: randomUUID(),
+    playerId: player.id,
+    name: player.name,
+    text: cleanText,
+    createdAt: Date.now()
+  });
+  room.chatMessages = room.chatMessages.slice(-40);
+  return true;
+}
+
+function setEmote(room, player, emote) {
+  if (!EMOTES.has(emote)) return false;
+  room.emote = {
+    id: randomUUID(),
+    playerId: player.id,
+    name: player.name,
+    value: emote,
+    createdAt: Date.now()
+  };
+  return true;
 }
 
 function removePlayer(room, player) {
@@ -286,15 +330,12 @@ async function handleApi(req, res) {
       const code = roomCodeFromInput(body.code);
       if (!code) return sendJson(res, 400, { error: "방 코드는 비어 있거나 중복되지 않는 4자리 숫자여야 합니다." });
       const player = makePlayer(body.name, body.appearance);
-      const room = {
+      const room = makeRoom({
         code,
-        createdAt: Date.now(),
         status: "waiting",
-        round: 1,
         message: "상대가 들어오기를 기다리는 중입니다.",
-        result: null,
         players: [player]
-      };
+      });
       player.clients = new Set();
       rooms.set(code, room);
       return sendJson(res, 201, { code, playerId: player.id });
@@ -306,15 +347,12 @@ async function handleApi(req, res) {
       if (!code) return sendJson(res, 400, { error: "방 코드는 비어 있거나 중복되지 않는 4자리 숫자여야 합니다." });
       const player = makePlayer(body.name, body.appearance);
       const ai = makeAiPlayer();
-      const room = {
+      const room = makeRoom({
         code,
-        createdAt: Date.now(),
         status: "playing",
-        round: 1,
         message: "1라운드 행동을 선택하세요.",
-        result: null,
         players: [player, ai]
-      };
+      });
       player.clients = new Set();
       rooms.set(code, room);
       return sendJson(res, 201, { code, playerId: player.id });
@@ -352,6 +390,24 @@ async function handleApi(req, res) {
       if (room.players.every(item => item.choice)) {
         resolveRound(room);
       }
+      broadcast(room);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === "POST" && req.url === "/api/chat") {
+      const body = await readBody(req);
+      const { room, player } = findRoomAndPlayer(body.code, body.playerId);
+      if (!room || !player) return sendJson(res, 404, { error: "참가 정보를 찾을 수 없습니다." });
+      if (!addChatMessage(room, player, body.text)) return sendJson(res, 400, { error: "메시지를 입력하세요." });
+      broadcast(room);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === "POST" && req.url === "/api/emote") {
+      const body = await readBody(req);
+      const { room, player } = findRoomAndPlayer(body.code, body.playerId);
+      if (!room || !player) return sendJson(res, 404, { error: "참가 정보를 찾을 수 없습니다." });
+      if (!setEmote(room, player, body.emote)) return sendJson(res, 400, { error: "알 수 없는 감정표현입니다." });
       broadcast(room);
       return sendJson(res, 200, { ok: true });
     }

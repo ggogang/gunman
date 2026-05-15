@@ -169,6 +169,24 @@
           </button>
         </section>
 
+        <section class="social-panel" aria-label="채팅과 감정표현">
+          <div id="emoteButtons" class="emote-buttons">
+            <button data-emote="👍">👍</button>
+            <button data-emote="😂">😂</button>
+            <button data-emote="😡">😡</button>
+            <button data-emote="😱">😱</button>
+            <button data-emote="🔥">🔥</button>
+            <button data-emote="GG">GG</button>
+          </div>
+          <div id="chatMessages" class="chat-messages" aria-live="polite">
+            <p class="empty-chat">아직 채팅이 없습니다.</p>
+          </div>
+          <div class="chat-row">
+            <input id="chatInput" maxlength="80" placeholder="메시지">
+            <button id="chatSendBtn">전송</button>
+          </div>
+        </section>
+
         <button id="restartBtn" class="primary hidden">다시 시작</button>
         <p id="gameError" class="error" role="alert"></p>
       </section>
