@@ -105,6 +105,8 @@
             </div>
             <div id="myWinLabel" class="win-label">승리!</div>
             <div id="myDeathLabel" class="death-label"></div>
+            <div id="myBubble" class="speech-bubble"></div>
+            <div id="myEmote" class="emote-pop"></div>
             <strong id="myName">-</strong>
             <p id="myRecord" class="record">0승 0패 0무</p>
             <div class="ammo-row">
@@ -131,6 +133,8 @@
             </div>
             <div id="opponentWinLabel" class="win-label">승리!</div>
             <div id="opponentDeathLabel" class="death-label"></div>
+            <div id="opponentBubble" class="speech-bubble"></div>
+            <div id="opponentEmote" class="emote-pop"></div>
             <strong id="opponentName">대기 중</strong>
             <p id="opponentRecord" class="record">0승 0패 0무</p>
             <div class="ammo-row">
@@ -140,6 +144,8 @@
             <small id="opponentReady">대기 중</small>
           </article>
         </section>
+
+        <button id="restartBtn" class="primary hidden">다시 시작</button>
 
         <section class="actions" aria-label="행동 선택">
           <button data-action="reload" class="action reload">
@@ -187,7 +193,6 @@
           </div>
         </section>
 
-        <button id="restartBtn" class="primary hidden">다시 시작</button>
         <p id="gameError" class="error" role="alert"></p>
       </section>
     </main>

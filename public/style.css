@@ -62,19 +62,12 @@ select {
 }
 
 .app {
-  width: min(100%, 520px);
-  min-height: 100vh;
+  width: min(100%, 776px);
+  min-height: calc(100vh / var(--ui-scale));
   margin: 0 auto;
   padding: 24px 16px;
-}
-
-@media (min-width: 720px) {
-  .app {
-    width: min(100%, 776px);
-    min-height: calc(100vh / var(--ui-scale));
-    transform: scale(var(--ui-scale));
-    transform-origin: top center;
-  }
+  transform: scale(var(--ui-scale));
+  transform-origin: top center;
 }
 
 .screen {
@@ -306,14 +299,6 @@ h1 {
   pointer-events: none;
 }
 
-.fighter-card.show-emote::after {
-  content: attr(data-emote);
-  top: 28px;
-  color: var(--accent);
-  font-size: 34px;
-  animation: emote-pop 1s ease-out;
-}
-
 .fighter-card.ready {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px rgb(230 180 34 / 0.25), 0 0 24px rgb(230 180 34 / 0.12);
@@ -405,6 +390,64 @@ h1 {
 
 .dead .death-label {
   opacity: 1;
+}
+
+.speech-bubble,
+.emote-pop {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.speech-bubble {
+  top: 12px;
+  max-width: calc(100% - 18px);
+  padding: 7px 9px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 8px;
+  background: rgb(244 246 248 / 0.94);
+  color: #111416;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-align: center;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.28);
+}
+
+.speech-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.speech-bubble.show {
+  animation: bubble-pop 2.4s ease-out;
+}
+
+.emote-pop {
+  top: 28px;
+  padding: 3px 8px 5px;
+  border-radius: 8px;
+  background: rgb(15 17 18 / 0.82);
+  color: var(--accent);
+  font-size: 34px;
+  font-weight: 1000;
+  line-height: 1;
+  text-shadow: 0 2px 0 rgb(0 0 0 / 0.5);
+  white-space: nowrap;
+}
+
+.emote-pop.show {
+  animation: emote-pop 1s ease-out;
 }
 
 .opponent {
@@ -1001,6 +1044,24 @@ h1 {
   }
 }
 
+@keyframes bubble-pop {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px) scale(0.88);
+  }
+
+  12%,
+  78% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-14px) scale(0.96);
+  }
+}
+
 @keyframes gun-fall {
   to {
     transform: translateY(20px) rotate(76deg);
@@ -1180,7 +1241,4 @@ h1 {
     grid-template-columns: repeat(3, 1fr);
   }
 
-  .fighter-card::after {
-    font-size: 24px;
-  }
 }

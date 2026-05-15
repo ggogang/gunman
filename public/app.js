@@ -24,6 +24,10 @@ const actionButtons = [...document.querySelectorAll("[data-action]")];
 const myCard = document.querySelector("#myCard");
 const opponentCard = document.querySelector("#opponentCard");
 const arena = document.querySelector("#arena");
+const myBubble = document.querySelector("#myBubble");
+const opponentBubble = document.querySelector("#opponentBubble");
+const myEmote = document.querySelector("#myEmote");
+const opponentEmote = document.querySelector("#opponentEmote");
 
 let session = JSON.parse(localStorage.getItem("gunmanSession") || "null");
 let events = null;
@@ -31,6 +35,7 @@ let currentState = null;
 let lastResultRound = 0;
 let roomListTimer = null;
 let lastEmoteId = null;
+let lastChatId = null;
 
 const actionMarks = {
   장전: "장전",
@@ -235,6 +240,7 @@ function render(state) {
   applyAppearance(opponentCard, opponent ? opponent.appearance : { color: "cyan", shape: "round" });
   updateDuel(state, opponent);
   renderChat(state);
+  updateChatBubble(state);
   updateEmote(state);
   restartBtn.classList.toggle("hidden", state.status !== "gameover");
   updateActionButtons(state);
@@ -255,15 +261,27 @@ function renderChat(state) {
   chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
+function updateChatBubble(state) {
+  const latestMessage = state.chatMessages[state.chatMessages.length - 1];
+  if (!latestMessage || latestMessage.id === lastChatId) return;
+  lastChatId = latestMessage.id;
+
+  const targetBubble = latestMessage.playerId === state.you.id ? myBubble : opponentBubble;
+  targetBubble.textContent = latestMessage.text;
+  targetBubble.classList.remove("show");
+  void targetBubble.offsetWidth;
+  targetBubble.classList.add("show");
+}
+
 function updateEmote(state) {
   if (!state.emote || state.emote.id === lastEmoteId) return;
   lastEmoteId = state.emote.id;
 
-  const targetCard = state.emote.playerId === state.you.id ? myCard : opponentCard;
-  targetCard.dataset.emote = state.emote.value;
-  targetCard.classList.remove("show-emote");
-  void targetCard.offsetWidth;
-  targetCard.classList.add("show-emote");
+  const targetEmote = state.emote.playerId === state.you.id ? myEmote : opponentEmote;
+  targetEmote.textContent = state.emote.value;
+  targetEmote.classList.remove("show");
+  void targetEmote.offsetWidth;
+  targetEmote.classList.add("show");
 }
 
 function ammoDots(count) {
