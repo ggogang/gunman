@@ -2,11 +2,24 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
+const bcrypt = require("bcryptjs");
+const { Pool } = require("pg");
 
 const PORT = Number(process.env.PORT || 5721);
 const PUBLIC_DIR = path.join(__dirname, "public");
+const DATABASE_URL = process.env.DATABASE_URL;
+const SESSION_SECRET = process.env.SESSION_SECRET || "dev-session-secret";
 
 const rooms = new Map();
+const sessions = new Map();
+const matchmakingTickets = new Map();
+let waitingMatch = null;
+const db = DATABASE_URL
+  ? new Pool({
+      connectionString: DATABASE_URL,
+      ssl: DATABASE_URL.includes("sslmode=require") ? { rejectUnauthorized: false } : false
+    })
+  : null;
 
 const ACTIONS = {
   reload: { type: "reload", label: "장전" },
@@ -31,6 +44,28 @@ const MIME = {
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
+}
+
+function parseCookies(req) {
+  return Object.fromEntries(
+    String(req.headers.cookie || "")
+      .split(";")
+      .map(cookie => cookie.trim())
+      .filter(Boolean)
+      .map(cookie => {
+        const index = cookie.indexOf("=");
+        return [cookie.slice(0, index), decodeURIComponent(cookie.slice(index + 1))];
+      })
+  );
+}
+
+function setSessionCookie(res, token) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("set-cookie", `gunmanSession=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}`);
+}
+
+function clearSessionCookie(res) {
+  res.setHeader("set-cookie", "gunmanSession=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
 }
 
 function readBody(req) {
@@ -75,19 +110,101 @@ function sanitizeAppearance(appearance = {}) {
   };
 }
 
-function makePlayer(name, appearance) {
+function publicUser(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    nickname: user.nickname,
+    score: user.score,
+    wins: user.wins,
+    losses: user.losses,
+    draws: user.draws
+  };
+}
+
+function validateNickname(nickname) {
+  const clean = String(nickname || "").trim().slice(0, 10);
+  if (!/^[^\s]{1,10}$/.test(clean)) return null;
+  return clean;
+}
+
+function validatePin(pin) {
+  const clean = String(pin || "").trim();
+  return /^\d{4}$/.test(clean) ? clean : null;
+}
+
+function requireDb() {
+  if (!db) {
+    const error = new Error("DATABASE_URL이 설정되지 않았습니다.");
+    error.status = 503;
+    throw error;
+  }
+}
+
+async function initDb() {
+  if (!db) return;
+  await db.query("CREATE EXTENSION IF NOT EXISTS pgcrypto");
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      nickname TEXT NOT NULL,
+      nickname_norm TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      score INTEGER NOT NULL DEFAULT 1000,
+      wins INTEGER NOT NULL DEFAULT 0,
+      losses INTEGER NOT NULL DEFAULT 0,
+      draws INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
+async function findUserById(id) {
+  requireDb();
+  const result = await db.query("SELECT id, nickname, score, wins, losses, draws FROM users WHERE id = $1", [id]);
+  return result.rows[0] || null;
+}
+
+async function currentUser(req) {
+  const token = parseCookies(req).gunmanSession;
+  if (!token) return null;
+  const session = sessions.get(token);
+  if (!session) return null;
+  const user = await findUserById(session.userId);
+  if (!user) sessions.delete(token);
+  return user;
+}
+
+async function updateUserScore(userId, scoreDelta, statColumn) {
+  if (!userId || !db) return null;
+  const result = await db.query(
+    `
+    UPDATE users
+    SET score = GREATEST(0, score + $2),
+        ${statColumn} = ${statColumn} + 1
+    WHERE id = $1
+    RETURNING id, nickname, score, wins, losses, draws
+    `,
+    [userId, scoreDelta]
+  );
+  return result.rows[0] || null;
+}
+
+function makePlayer(user, appearance) {
   return {
     id: randomUUID(),
-    name: String(name || "플레이어").slice(0, 16),
+    userId: user ? user.id : null,
+    name: user ? user.nickname : "AI",
     appearance: sanitizeAppearance(appearance),
-    stats: { wins: 0, losses: 0, draws: 0 },
+    score: user ? user.score : 1000,
+      stats: user ? { wins: user.wins, losses: user.losses } : { wins: 0, losses: 0 },
     bullets: 0,
     choice: null
   };
 }
 
 function makeAiPlayer() {
-  const player = makePlayer("AI", { color: "purple", shape: "square" });
+  const player = makePlayer(null, { color: "purple", shape: "square" });
   player.isAi = true;
   player.clients = new Set();
   return player;
@@ -108,6 +225,7 @@ function publicState(room, playerId) {
           id: you.id,
           name: you.name,
           appearance: you.appearance,
+          score: you.score,
           stats: you.stats,
           bullets: you.bullets,
           connected: you.clients.size > 0,
@@ -118,6 +236,7 @@ function publicState(room, playerId) {
       id: player.id,
       name: player.name,
       appearance: player.appearance,
+      score: player.score,
       stats: player.stats,
       bullets: player.bullets,
       connected: player.clients.size > 0,
@@ -137,6 +256,26 @@ function makeRoom({ code, status, message, players }) {
     chatMessages: [],
     emote: null,
     players
+  };
+}
+
+function makeMatchedRoom(waiter, challenger) {
+  const code = makeRoomCode();
+  const p1 = makePlayer(waiter.user, waiter.appearance);
+  const p2 = makePlayer(challenger.user, challenger.appearance);
+  p1.clients = new Set();
+  p2.clients = new Set();
+  const room = makeRoom({
+    code,
+    status: "playing",
+    message: "1라운드 행동을 선택하세요.",
+    players: [p1, p2]
+  });
+  rooms.set(code, room);
+  return {
+    room,
+    p1,
+    p2
   };
 }
 
@@ -274,7 +413,7 @@ function choiceBeats(choice, opponentChoice) {
   return false;
 }
 
-function resolveRound(room) {
+async function resolveRound(room) {
   const [p1, p2] = room.players;
   const c1 = ACTIONS[p1.choice];
   const c2 = ACTIONS[p2.choice];
@@ -304,16 +443,26 @@ function resolveRound(room) {
   p2.choice = null;
 
   if (p1Wins && p2Wins) {
-    p1.stats.draws += 1;
-    p2.stats.draws += 1;
-    room.status = "gameover";
-    room.message = "동시에 공격이 성공해서 무승부입니다.";
+    room.round += 1;
+    room.message = `공격이 동시에 상쇄됐습니다. ${room.round}라운드 행동을 선택하세요.`;
     return;
   }
 
   if (p1Wins || p2Wins) {
     winner.stats.wins += 1;
     loser.stats.losses += 1;
+    const [nextWinner, nextLoser] = await Promise.all([
+      updateUserScore(winner.userId, 10, "wins"),
+      updateUserScore(loser.userId, -10, "losses")
+    ]);
+    if (nextWinner) {
+      winner.score = nextWinner.score;
+      winner.stats = { wins: nextWinner.wins, losses: nextWinner.losses };
+    }
+    if (nextLoser) {
+      loser.score = nextLoser.score;
+      loser.stats = { wins: nextLoser.wins, losses: nextLoser.losses };
+    }
     room.status = "gameover";
     room.message = `${p1Wins ? p1.name : p2.name} 승리!`;
     return;
@@ -325,11 +474,114 @@ function resolveRound(room) {
 
 async function handleApi(req, res) {
   try {
+    if (req.method === "POST" && req.url === "/api/signup") {
+      requireDb();
+      const body = await readBody(req);
+      const nickname = validateNickname(body.nickname);
+      const pin = validatePin(body.password);
+      if (!nickname) return sendJson(res, 400, { error: "닉네임은 공백 없이 1~10자로 입력하세요." });
+      if (!pin) return sendJson(res, 400, { error: "비밀번호는 숫자 4자리여야 합니다." });
+
+      const passwordHash = await bcrypt.hash(pin, 10);
+      try {
+        const result = await db.query(
+          `
+          INSERT INTO users (nickname, nickname_norm, password_hash)
+          VALUES ($1, LOWER($1), $2)
+          RETURNING id, nickname, score, wins, losses, draws
+          `,
+          [nickname, passwordHash]
+        );
+        const token = randomUUID();
+        sessions.set(token, { userId: result.rows[0].id });
+        setSessionCookie(res, token);
+        return sendJson(res, 201, { user: publicUser(result.rows[0]) });
+      } catch (error) {
+        if (error.code === "23505") return sendJson(res, 409, { error: "이미 사용 중인 닉네임입니다." });
+        throw error;
+      }
+    }
+
+    if (req.method === "POST" && req.url === "/api/login") {
+      requireDb();
+      const body = await readBody(req);
+      const nickname = validateNickname(body.nickname);
+      const pin = validatePin(body.password);
+      if (!nickname || !pin) return sendJson(res, 400, { error: "닉네임과 숫자 4자리 비밀번호를 입력하세요." });
+
+      const result = await db.query("SELECT * FROM users WHERE nickname_norm = LOWER($1)", [nickname]);
+      const user = result.rows[0];
+      if (!user || !(await bcrypt.compare(pin, user.password_hash))) {
+        return sendJson(res, 401, { error: "닉네임 또는 비밀번호가 맞지 않습니다." });
+      }
+
+      const token = randomUUID();
+      sessions.set(token, { userId: user.id });
+      setSessionCookie(res, token);
+      return sendJson(res, 200, { user: publicUser(user) });
+    }
+
+    if (req.method === "POST" && req.url === "/api/logout") {
+      const token = parseCookies(req).gunmanSession;
+      if (token) sessions.delete(token);
+      clearSessionCookie(res);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === "GET" && req.url === "/api/me") {
+      const user = await currentUser(req);
+      return sendJson(res, 200, { user: publicUser(user) });
+    }
+
+      if (req.method === "GET" && req.url === "/api/rankings") {
+      requireDb();
+      const result = await db.query(
+        "SELECT nickname, score, wins, losses FROM users ORDER BY score DESC, wins DESC, nickname ASC LIMIT 10"
+      );
+      return sendJson(res, 200, { rankings: result.rows });
+    }
+
+    if (req.method === "POST" && req.url === "/api/random-match") {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: "로그인이 필요합니다." });
+      const body = await readBody(req);
+
+      if (waitingMatch && waitingMatch.user.id !== user.id) {
+        const matched = makeMatchedRoom(waitingMatch, { user, appearance: body.appearance });
+        matchmakingTickets.set(waitingMatch.ticket, { status: "matched", code: matched.room.code, playerId: matched.p1.id });
+        waitingMatch = null;
+        return sendJson(res, 200, { status: "matched", code: matched.room.code, playerId: matched.p2.id });
+      }
+
+      const ticket = randomUUID();
+      waitingMatch = { ticket, user, appearance: body.appearance, createdAt: Date.now() };
+      matchmakingTickets.set(ticket, { status: "waiting" });
+      return sendJson(res, 200, { status: "waiting", ticket });
+    }
+
+    if (req.method === "POST" && req.url === "/api/random-match-status") {
+      const body = await readBody(req);
+      const ticket = String(body.ticket || "");
+      const status = matchmakingTickets.get(ticket);
+      if (!status) return sendJson(res, 404, { error: "대기열 정보를 찾을 수 없습니다." });
+      return sendJson(res, 200, status);
+    }
+
+    if (req.method === "POST" && req.url === "/api/cancel-random-match") {
+      const body = await readBody(req);
+      const ticket = String(body.ticket || "");
+      if (waitingMatch && waitingMatch.ticket === ticket) waitingMatch = null;
+      matchmakingTickets.delete(ticket);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === "POST" && req.url === "/api/rooms") {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: "로그인이 필요합니다." });
       const body = await readBody(req);
       const code = roomCodeFromInput(body.code);
       if (!code) return sendJson(res, 400, { error: "방 코드는 비어 있거나 중복되지 않는 4자리 숫자여야 합니다." });
-      const player = makePlayer(body.name, body.appearance);
+      const player = makePlayer(user, body.appearance);
       const room = makeRoom({
         code,
         status: "waiting",
@@ -342,10 +594,12 @@ async function handleApi(req, res) {
     }
 
     if (req.method === "POST" && req.url === "/api/ai-room") {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: "로그인이 필요합니다." });
       const body = await readBody(req);
       const code = roomCodeFromInput(body.code);
       if (!code) return sendJson(res, 400, { error: "방 코드는 비어 있거나 중복되지 않는 4자리 숫자여야 합니다." });
-      const player = makePlayer(body.name, body.appearance);
+      const player = makePlayer(user, body.appearance);
       const ai = makeAiPlayer();
       const room = makeRoom({
         code,
@@ -359,12 +613,14 @@ async function handleApi(req, res) {
     }
 
     if (req.method === "POST" && req.url === "/api/join") {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: "로그인이 필요합니다." });
       const body = await readBody(req);
       const room = rooms.get(String(body.code || "").trim());
       if (!room) return sendJson(res, 404, { error: "방을 찾을 수 없습니다." });
       if (room.players.length >= 2) return sendJson(res, 409, { error: "방이 가득 찼습니다." });
 
-      const player = makePlayer(body.name, body.appearance);
+      const player = makePlayer(user, body.appearance);
       player.clients = new Set();
       room.players.push(player);
       room.status = "playing";
@@ -388,7 +644,7 @@ async function handleApi(req, res) {
       player.choice = body.action;
       chooseAiAction(room);
       if (room.players.every(item => item.choice)) {
-        resolveRound(room);
+        await resolveRound(room);
       }
       broadcast(room);
       return sendJson(res, 200, { ok: true });
@@ -434,7 +690,7 @@ async function handleApi(req, res) {
 
     return sendJson(res, 404, { error: "Not found" });
   } catch (error) {
-    return sendJson(res, 400, { error: "요청을 처리할 수 없습니다." });
+    return sendJson(res, error.status || 400, { error: error.message || "요청을 처리할 수 없습니다." });
   }
 }
 
@@ -494,6 +750,13 @@ const server = http.createServer((req, res) => {
   return serveStatic(req, res);
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`총알맨 서버 실행: http://localhost:${PORT}`);
-});
+initDb()
+  .then(() => {
+    server.listen(PORT, "0.0.0.0", () => {
+      console.log(`총알맨 서버 실행: http://localhost:${PORT}`);
+    });
+  })
+  .catch(error => {
+    console.error("DB 초기화 실패:", error);
+    process.exit(1);
+  });

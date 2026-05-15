@@ -14,10 +14,30 @@
           <h1>총알맨</h1>
         </div>
 
-        <label class="field">
-          <span>이름</span>
-          <input id="nameInput" maxlength="16" autocomplete="nickname" placeholder="플레이어">
-        </label>
+        <section id="authPanel" class="auth-panel" aria-label="로그인">
+          <div class="auth-header">
+            <div>
+              <p class="eyebrow">계정</p>
+              <h2 id="authTitle">로그인</h2>
+            </div>
+            <button id="logoutBtn" class="ghost hidden">로그아웃</button>
+          </div>
+          <div id="authForm" class="auth-form">
+            <label class="field">
+              <span>닉네임</span>
+              <input id="nicknameInput" maxlength="10" autocomplete="nickname" placeholder="1~10자">
+            </label>
+            <label class="field">
+              <span>비밀번호</span>
+              <input id="passwordInput" inputmode="numeric" maxlength="4" type="password" placeholder="숫자 4자리">
+            </label>
+            <div class="auth-actions">
+              <button id="loginBtn" class="primary">로그인</button>
+              <button id="signupBtn">가입</button>
+            </div>
+          </div>
+          <p id="userSummary" class="user-summary hidden"></p>
+        </section>
 
         <label class="field">
           <span>방 코드 직접 설정</span>
@@ -55,6 +75,7 @@
 
         <div class="lobby-actions">
           <button id="createBtn" class="primary">방 만들기</button>
+          <button id="randomMatchBtn">랜덤 매칭</button>
           <button id="aiBtn">AI랑 대결</button>
           <div class="join-row">
             <input id="codeInput" inputmode="numeric" maxlength="4" placeholder="방 코드">
@@ -69,6 +90,16 @@
           </div>
           <div id="roomList" class="room-list">
             <p class="empty-room-list">열린 방이 없습니다.</p>
+          </div>
+        </section>
+
+        <section class="ranking-panel" aria-label="랭킹">
+          <div class="room-list-header">
+            <h2>랭킹</h2>
+            <button id="refreshRankingsBtn" class="ghost">새로고침</button>
+          </div>
+          <div id="rankingList" class="ranking-list">
+            <p class="empty-room-list">랭킹을 불러오는 중입니다.</p>
           </div>
         </section>
 
@@ -108,6 +139,7 @@
             <div id="myBubble" class="speech-bubble"></div>
             <div id="myEmote" class="emote-pop"></div>
             <strong id="myName">-</strong>
+            <p id="myScore" class="score-line">1000점</p>
             <p id="myRecord" class="record">0승 0패 0무</p>
             <div class="ammo-row">
               <span id="myAmmoDots" class="ammo-dots"></span>
@@ -136,6 +168,7 @@
             <div id="opponentBubble" class="speech-bubble"></div>
             <div id="opponentEmote" class="emote-pop"></div>
             <strong id="opponentName">대기 중</strong>
+            <p id="opponentScore" class="score-line">1000점</p>
             <p id="opponentRecord" class="record">0승 0패 0무</p>
             <div class="ammo-row">
               <span id="opponentAmmoDots" class="ammo-dots"></span>

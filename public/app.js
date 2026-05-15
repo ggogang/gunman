@@ -1,6 +1,13 @@
 const lobby = document.querySelector("#lobby");
 const game = document.querySelector("#game");
-const nameInput = document.querySelector("#nameInput");
+const authTitle = document.querySelector("#authTitle");
+const authForm = document.querySelector("#authForm");
+const nicknameInput = document.querySelector("#nicknameInput");
+const passwordInput = document.querySelector("#passwordInput");
+const loginBtn = document.querySelector("#loginBtn");
+const signupBtn = document.querySelector("#signupBtn");
+const logoutBtn = document.querySelector("#logoutBtn");
+const userSummary = document.querySelector("#userSummary");
 const createCodeInput = document.querySelector("#createCodeInput");
 const codeInput = document.querySelector("#codeInput");
 const colorInput = document.querySelector("#colorInput");
@@ -10,9 +17,12 @@ const lobbyError = document.querySelector("#lobbyError");
 const gameError = document.querySelector("#gameError");
 const createBtn = document.querySelector("#createBtn");
 const aiBtn = document.querySelector("#aiBtn");
+const randomMatchBtn = document.querySelector("#randomMatchBtn");
 const joinBtn = document.querySelector("#joinBtn");
 const refreshRoomsBtn = document.querySelector("#refreshRoomsBtn");
+const refreshRankingsBtn = document.querySelector("#refreshRankingsBtn");
 const roomList = document.querySelector("#roomList");
+const rankingList = document.querySelector("#rankingList");
 const copyBtn = document.querySelector("#copyBtn");
 const leaveBtn = document.querySelector("#leaveBtn");
 const restartBtn = document.querySelector("#restartBtn");
@@ -36,6 +46,9 @@ let lastResultRound = 0;
 let roomListTimer = null;
 let lastEmoteId = null;
 let lastChatId = null;
+let currentUser = null;
+let randomMatchTicket = null;
+let randomMatchTimer = null;
 
 const actionMarks = {
   장전: "장전",
@@ -64,10 +77,6 @@ const actionEffects = {
   가스방어: "effect-mask"
 };
 
-function playerName() {
-  return nameInput.value.trim() || "플레이어";
-}
-
 function selectedAppearance() {
   return {
     color: colorInput.value,
@@ -91,7 +100,7 @@ function updatePreview() {
 }
 
 function recordText(stats = {}) {
-  return `${stats.wins || 0}승 ${stats.losses || 0}패 ${stats.draws || 0}무`;
+  return `${stats.wins || 0}승 ${stats.losses || 0}패`;
 }
 
 function escapeHtml(value) {
@@ -127,6 +136,20 @@ function saveSession(nextSession) {
   localStorage.setItem("gunmanSession", JSON.stringify(session));
 }
 
+function setUser(user) {
+  currentUser = user;
+  const loggedIn = Boolean(user);
+  authTitle.textContent = loggedIn ? "로그인됨" : "로그인";
+  authForm.classList.toggle("hidden", loggedIn);
+  logoutBtn.classList.toggle("hidden", !loggedIn);
+  userSummary.classList.toggle("hidden", !loggedIn);
+  userSummary.textContent = loggedIn ? `${user.nickname} · ${user.score}점 · ${user.wins}승 ${user.losses}패` : "";
+  createBtn.disabled = !loggedIn;
+  aiBtn.disabled = !loggedIn;
+  randomMatchBtn.disabled = !loggedIn;
+  joinBtn.disabled = !loggedIn;
+}
+
 function clearSession() {
   session = null;
   currentState = null;
@@ -145,6 +168,7 @@ function showLobby() {
   lobbyError.textContent = "";
   gameError.textContent = "";
   startRoomListRefresh();
+  cancelRandomMatch();
 }
 
 function connect() {
@@ -184,6 +208,22 @@ function renderRoomList(rooms) {
   `).join("");
 }
 
+function renderRankings(rankings) {
+  if (!rankings.length) {
+    rankingList.innerHTML = '<p class="empty-room-list">아직 랭킹이 없습니다.</p>';
+    return;
+  }
+
+  rankingList.innerHTML = rankings.map((user, index) => `
+    <article class="ranking-item">
+      <strong>${index + 1}</strong>
+      <span>${escapeHtml(user.nickname)}</span>
+      <b>${user.score}점</b>
+      <small>${user.wins || 0}승 ${user.losses || 0}패</small>
+    </article>
+  `).join("");
+}
+
 async function loadRoomList() {
   if (session) return;
   try {
@@ -191,6 +231,15 @@ async function loadRoomList() {
     renderRoomList(data.rooms);
   } catch (error) {
     roomList.innerHTML = '<p class="empty-room-list">방 리스트를 불러올 수 없습니다.</p>';
+  }
+}
+
+async function loadRankings() {
+  try {
+    const data = await getJson("/api/rankings");
+    renderRankings(data.rankings);
+  } catch (error) {
+    rankingList.innerHTML = '<p class="empty-room-list">랭킹을 불러올 수 없습니다.</p>';
   }
 }
 
@@ -219,13 +268,15 @@ function render(state) {
   document.querySelector("#roundLabel").textContent = `${state.round}라운드`;
   document.querySelector("#message").textContent = state.message;
   document.querySelector("#myName").textContent = you.name;
+  document.querySelector("#myScore").textContent = `${you.score}점`;
   document.querySelector("#myRecord").textContent = recordText(you.stats);
   document.querySelector("#myBullets").textContent = you.bullets;
   document.querySelector("#myReady").textContent = you.ready ? "선택 완료" : "선택 전";
   document.querySelector("#myAmmoDots").innerHTML = ammoDots(you.bullets);
 
   document.querySelector("#opponentName").textContent = opponent ? opponent.name : "대기 중";
-  document.querySelector("#opponentRecord").textContent = opponent ? recordText(opponent.stats) : "0승 0패 0무";
+  document.querySelector("#opponentScore").textContent = opponent ? `${opponent.score}점` : "-";
+  document.querySelector("#opponentRecord").textContent = opponent ? recordText(opponent.stats) : "0승 0패";
   document.querySelector("#opponentBullets").textContent = opponent ? opponent.bullets : 0;
   document.querySelector("#opponentReady").textContent = opponent
     ? opponent.ready ? "선택 완료" : "선택 전"
@@ -361,7 +412,6 @@ async function createRoom() {
   lobbyError.textContent = "";
   try {
     const data = await api("/api/rooms", {
-      name: playerName(),
       code: createCodeInput.value.trim(),
       appearance: selectedAppearance()
     });
@@ -377,7 +427,6 @@ async function createAiRoom() {
   lobbyError.textContent = "";
   try {
     const data = await api("/api/ai-room", {
-      name: playerName(),
       code: createCodeInput.value.trim(),
       appearance: selectedAppearance()
     });
@@ -393,7 +442,6 @@ async function joinRoom() {
   lobbyError.textContent = "";
   try {
     const data = await api("/api/join", {
-      name: playerName(),
       code: codeInput.value.trim(),
       appearance: selectedAppearance()
     });
@@ -402,6 +450,92 @@ async function joinRoom() {
   } catch (error) {
     lobbyError.textContent = error.message;
   }
+}
+
+async function randomMatch() {
+  if (randomMatchTicket) {
+    await cancelRandomMatch();
+    return;
+  }
+
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/random-match", { appearance: selectedAppearance() });
+    if (data.status === "matched") {
+      saveSession({ code: data.code, playerId: data.playerId });
+      connect();
+      return;
+    }
+
+    randomMatchTicket = data.ticket;
+    randomMatchBtn.textContent = "매칭 취소";
+    lobbyError.textContent = "상대를 찾는 중입니다.";
+    randomMatchTimer = setInterval(checkRandomMatch, 1200);
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function checkRandomMatch() {
+  if (!randomMatchTicket) return;
+  try {
+    const data = await api("/api/random-match-status", { ticket: randomMatchTicket });
+    if (data.status !== "matched") return;
+    randomMatchTicket = null;
+    clearInterval(randomMatchTimer);
+    randomMatchTimer = null;
+    randomMatchBtn.textContent = "랜덤 매칭";
+    saveSession({ code: data.code, playerId: data.playerId });
+    connect();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function cancelRandomMatch() {
+  if (!randomMatchTicket) return;
+  const ticket = randomMatchTicket;
+  randomMatchTicket = null;
+  if (randomMatchTimer) clearInterval(randomMatchTimer);
+  randomMatchTimer = null;
+  randomMatchBtn.textContent = "랜덤 매칭";
+  await api("/api/cancel-random-match", { ticket }).catch(() => {});
+}
+
+async function login() {
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/login", {
+      nickname: nicknameInput.value.trim(),
+      password: passwordInput.value.trim()
+    });
+    passwordInput.value = "";
+    setUser(data.user);
+    loadRankings();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function signup() {
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/signup", {
+      nickname: nicknameInput.value.trim(),
+      password: passwordInput.value.trim()
+    });
+    passwordInput.value = "";
+    setUser(data.user);
+    loadRankings();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function logout() {
+  await cancelRandomMatch();
+  await api("/api/logout", {}).catch(() => {});
+  setUser(null);
 }
 
 function joinListedRoom(code) {
@@ -474,8 +608,13 @@ async function leaveRoom() {
 
 createBtn.addEventListener("click", createRoom);
 aiBtn.addEventListener("click", createAiRoom);
+randomMatchBtn.addEventListener("click", randomMatch);
 joinBtn.addEventListener("click", joinRoom);
 refreshRoomsBtn.addEventListener("click", loadRoomList);
+refreshRankingsBtn.addEventListener("click", loadRankings);
+loginBtn.addEventListener("click", login);
+signupBtn.addEventListener("click", signup);
+logoutBtn.addEventListener("click", logout);
 restartBtn.addEventListener("click", restart);
 leaveBtn.addEventListener("click", leaveRoom);
 chatSendBtn.addEventListener("click", sendChat);
@@ -518,10 +657,23 @@ createCodeInput.addEventListener("input", () => {
   createCodeInput.value = createCodeInput.value.replace(/\D/g, "").slice(0, 4);
 });
 
+passwordInput.addEventListener("input", () => {
+  passwordInput.value = passwordInput.value.replace(/\D/g, "").slice(0, 4);
+});
+
+passwordInput.addEventListener("keydown", event => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  login();
+});
+
 colorInput.addEventListener("change", updatePreview);
 shapeInput.addEventListener("change", updatePreview);
 
 updatePreview();
+setUser(null);
+getJson("/api/me").then(data => setUser(data.user)).catch(() => setUser(null));
+loadRankings();
 if (session) {
   connect();
 } else {
