@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>총알맨</title>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <main class="app">
+      <section id="lobby" class="screen">
+        <div class="title-block">
+          <p class="eyebrow">2인 동시 선택 게임</p>
+          <h1>총알맨</h1>
+        </div>
+
+        <label class="field">
+          <span>이름</span>
+          <input id="nameInput" maxlength="16" autocomplete="nickname" placeholder="플레이어">
+        </label>
+
+        <label class="field">
+          <span>방 코드 직접 설정</span>
+          <input id="createCodeInput" inputmode="numeric" maxlength="4" placeholder="비우면 랜덤">
+        </label>
+
+        <section class="customizer" aria-label="캐릭터 커스터마이징">
+          <div class="custom-preview">
+            <div id="previewFighter" class="fighter fighter-preview shape-round" aria-hidden="true">
+              <span class="head"></span>
+              <span class="face"></span>
+              <span class="body"></span>
+              <span class="arm"></span>
+              <span class="barrel"></span>
+            </div>
+          </div>
+          <label class="field">
+            <span>색깔</span>
+            <select id="colorInput">
+              <option value="cyan">하늘</option>
+              <option value="red">빨강</option>
+              <option value="yellow">노랑</option>
+              <option value="purple">보라</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>모양</span>
+            <select id="shapeInput">
+              <option value="round">둥근형</option>
+              <option value="square">각진형</option>
+              <option value="slim">날씬형</option>
+            </select>
+          </label>
+        </section>
+
+        <div class="lobby-actions">
+          <button id="createBtn" class="primary">방 만들기</button>
+          <button id="aiBtn">AI랑 대결</button>
+          <div class="join-row">
+            <input id="codeInput" inputmode="numeric" maxlength="4" placeholder="방 코드">
+            <button id="joinBtn">입장</button>
+          </div>
+        </div>
+
+        <section class="room-list-panel" aria-label="방 리스트">
+          <div class="room-list-header">
+            <h2>방 리스트</h2>
+            <button id="refreshRoomsBtn" class="ghost">새로고침</button>
+          </div>
+          <div id="roomList" class="room-list">
+            <p class="empty-room-list">열린 방이 없습니다.</p>
+          </div>
+        </section>
+
+        <p id="lobbyError" class="error" role="alert"></p>
+      </section>
+
+      <section id="game" class="screen hidden">
+        <header class="game-header">
+          <div>
+            <p class="eyebrow">방 코드</p>
+            <h2 id="roomCode">----</h2>
+          </div>
+          <div class="header-actions">
+            <button id="copyBtn" class="ghost">복사</button>
+            <button id="leaveBtn" class="ghost">나가기</button>
+          </div>
+        </header>
+
+        <section class="status-panel">
+          <p id="roundLabel">1라운드</p>
+          <h3 id="message">상대가 들어오기를 기다리는 중입니다.</h3>
+          <p id="resultText"></p>
+        </section>
+
+        <section class="duel-board" aria-label="대결 상태">
+          <article id="myCard" class="fighter-card me">
+            <span class="side-label">나</span>
+            <div class="fighter art-me" aria-hidden="true">
+              <span class="head"></span>
+              <span class="face"></span>
+              <span class="body"></span>
+              <span class="arm"></span>
+              <span class="barrel"></span>
+            </div>
+            <div id="myWinLabel" class="win-label">승리!</div>
+            <div id="myDeathLabel" class="death-label"></div>
+            <strong id="myName">-</strong>
+            <p id="myRecord" class="record">0승 0패 0무</p>
+            <div class="ammo-row">
+              <span id="myAmmoDots" class="ammo-dots"></span>
+              <p><b id="myBullets">0</b>발</p>
+            </div>
+            <small id="myReady">선택 전</small>
+          </article>
+
+          <div id="arena" class="arena" aria-hidden="true">
+            <span id="myLastAction" class="last-action">?</span>
+            <span class="vs">VS</span>
+            <span id="opponentLastAction" class="last-action">?</span>
+          </div>
+
+          <article id="opponentCard" class="fighter-card opponent">
+            <span class="side-label">상대</span>
+            <div class="fighter art-opponent" aria-hidden="true">
+              <span class="head"></span>
+              <span class="face"></span>
+              <span class="body"></span>
+              <span class="arm"></span>
+              <span class="barrel"></span>
+            </div>
+            <div id="opponentWinLabel" class="win-label">승리!</div>
+            <div id="opponentDeathLabel" class="death-label"></div>
+            <strong id="opponentName">대기 중</strong>
+            <p id="opponentRecord" class="record">0승 0패 0무</p>
+            <div class="ammo-row">
+              <span id="opponentAmmoDots" class="ammo-dots"></span>
+              <p><b id="opponentBullets">0</b>발</p>
+            </div>
+            <small id="opponentReady">대기 중</small>
+          </article>
+        </section>
+
+        <section class="actions" aria-label="행동 선택">
+          <button data-action="reload" class="action reload">
+            <i class="action-icon icon-reload" aria-hidden="true"></i>
+            <span>장전</span>
+            <small>총알 +1</small>
+          </button>
+          <button data-action="gun" class="action attack">
+            <i class="action-icon icon-gun" aria-hidden="true"></i>
+            <span>총</span>
+            <small>총알 1발</small>
+          </button>
+          <button data-action="shield" class="action defense">
+            <i class="action-icon icon-shield" aria-hidden="true"></i>
+            <span>총방어</span>
+            <small>총 막기</small>
+          </button>
+          <button data-action="gas" class="action attack">
+            <i class="action-icon icon-gas" aria-hidden="true"></i>
+            <span>가스</span>
+            <small>총알 2발</small>
+          </button>
+          <button data-action="mask" class="action defense">
+            <i class="action-icon icon-mask" aria-hidden="true"></i>
+            <span>가스방어</span>
+            <small>가스 막기</small>
+          </button>
+        </section>
+
+        <button id="restartBtn" class="primary hidden">다시 시작</button>
+        <p id="gameError" class="error" role="alert"></p>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

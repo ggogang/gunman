@@ -1,0 +1,441 @@
+const lobby = document.querySelector("#lobby");
+const game = document.querySelector("#game");
+const nameInput = document.querySelector("#nameInput");
+const createCodeInput = document.querySelector("#createCodeInput");
+const codeInput = document.querySelector("#codeInput");
+const colorInput = document.querySelector("#colorInput");
+const shapeInput = document.querySelector("#shapeInput");
+const previewFighter = document.querySelector("#previewFighter");
+const lobbyError = document.querySelector("#lobbyError");
+const gameError = document.querySelector("#gameError");
+const createBtn = document.querySelector("#createBtn");
+const aiBtn = document.querySelector("#aiBtn");
+const joinBtn = document.querySelector("#joinBtn");
+const refreshRoomsBtn = document.querySelector("#refreshRoomsBtn");
+const roomList = document.querySelector("#roomList");
+const copyBtn = document.querySelector("#copyBtn");
+const leaveBtn = document.querySelector("#leaveBtn");
+const restartBtn = document.querySelector("#restartBtn");
+const actionButtons = [...document.querySelectorAll("[data-action]")];
+const myCard = document.querySelector("#myCard");
+const opponentCard = document.querySelector("#opponentCard");
+const arena = document.querySelector("#arena");
+
+let session = JSON.parse(localStorage.getItem("gunmanSession") || "null");
+let events = null;
+let currentState = null;
+let lastResultRound = 0;
+let roomListTimer = null;
+
+const actionMarks = {
+  장전: "장전",
+  총: "총",
+  가스: "가스",
+  총방어: "총방",
+  가스방어: "가스방"
+};
+
+const effectClasses = ["effect-reload", "effect-gun", "effect-gas", "effect-shield", "effect-mask"];
+const stateClasses = ["winner", "dead", "dead-gun", "dead-gas"];
+const shapeClasses = ["shape-round", "shape-square", "shape-slim"];
+
+const colorValues = {
+  cyan: "#32c8c8",
+  red: "#d94b4b",
+  yellow: "#e6b422",
+  purple: "#9b6cff"
+};
+
+const actionEffects = {
+  장전: "effect-reload",
+  총: "effect-gun",
+  가스: "effect-gas",
+  총방어: "effect-shield",
+  가스방어: "effect-mask"
+};
+
+function playerName() {
+  return nameInput.value.trim() || "플레이어";
+}
+
+function selectedAppearance() {
+  return {
+    color: colorInput.value,
+    shape: shapeInput.value
+  };
+}
+
+function applyFighterAppearance(fighter, appearance = {}) {
+  const color = colorValues[appearance.color] || colorValues.cyan;
+  fighter.style.setProperty("--fighter-color", color);
+  fighter.classList.remove(...shapeClasses);
+  fighter.classList.add(`shape-${appearance.shape || "round"}`);
+}
+
+function applyAppearance(card, appearance = {}) {
+  applyFighterAppearance(card.querySelector(".fighter"), appearance);
+}
+
+function updatePreview() {
+  applyFighterAppearance(previewFighter, selectedAppearance());
+}
+
+function recordText(stats = {}) {
+  return `${stats.wins || 0}승 ${stats.losses || 0}패 ${stats.draws || 0}무`;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "요청 실패");
+  return data;
+}
+
+async function getJson(path) {
+  const response = await fetch(path);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "요청 실패");
+  return data;
+}
+
+function saveSession(nextSession) {
+  session = nextSession;
+  localStorage.setItem("gunmanSession", JSON.stringify(session));
+}
+
+function clearSession() {
+  session = null;
+  currentState = null;
+  lastResultRound = 0;
+  localStorage.removeItem("gunmanSession");
+  if (events) {
+    events.close();
+    events = null;
+  }
+}
+
+function showLobby() {
+  clearSession();
+  lobby.classList.remove("hidden");
+  game.classList.add("hidden");
+  lobbyError.textContent = "";
+  gameError.textContent = "";
+  startRoomListRefresh();
+}
+
+function connect() {
+  if (!session) return;
+  if (events) events.close();
+  stopRoomListRefresh();
+
+  events = new EventSource(`/events?code=${encodeURIComponent(session.code)}&playerId=${encodeURIComponent(session.playerId)}`);
+  events.onmessage = event => render(JSON.parse(event.data));
+  events.onerror = () => {
+    gameError.textContent = "서버 연결이 끊겼습니다. 새로고침하거나 다시 입장하세요.";
+  };
+}
+
+function roomStatusText(room) {
+  if (room.aiRoom) return "AI 대전 중";
+  if (room.joinable) return "입장 가능";
+  if (room.status === "gameover") return "게임 종료";
+  if (room.status === "playing") return "대전 중";
+  return "대기 중";
+}
+
+function renderRoomList(rooms) {
+  if (!rooms.length) {
+    roomList.innerHTML = '<p class="empty-room-list">열린 방이 없습니다.</p>';
+    return;
+  }
+
+  roomList.innerHTML = rooms.map(room => `
+    <article class="room-item">
+      <div>
+        <strong>${escapeHtml(room.code)}</strong>
+        <p>${room.players.length ? room.players.map(escapeHtml).join(", ") : "대기 중"} · ${room.playerCount}/${room.maxPlayers}명 · ${roomStatusText(room)}</p>
+      </div>
+      <button class="room-join-btn" data-room-code="${escapeHtml(room.code)}" ${room.joinable ? "" : "disabled"}>입장</button>
+    </article>
+  `).join("");
+}
+
+async function loadRoomList() {
+  if (session) return;
+  try {
+    const data = await getJson("/api/rooms");
+    renderRoomList(data.rooms);
+  } catch (error) {
+    roomList.innerHTML = '<p class="empty-room-list">방 리스트를 불러올 수 없습니다.</p>';
+  }
+}
+
+function startRoomListRefresh() {
+  if (roomListTimer) return;
+  loadRoomList();
+  roomListTimer = setInterval(loadRoomList, 3000);
+}
+
+function stopRoomListRefresh() {
+  if (!roomListTimer) return;
+  clearInterval(roomListTimer);
+  roomListTimer = null;
+}
+
+function render(state) {
+  currentState = state;
+  lobby.classList.add("hidden");
+  game.classList.remove("hidden");
+  gameError.textContent = "";
+
+  const you = state.you;
+  const opponent = state.players.find(player => player.id !== you.id);
+
+  document.querySelector("#roomCode").textContent = state.code;
+  document.querySelector("#roundLabel").textContent = `${state.round}라운드`;
+  document.querySelector("#message").textContent = state.message;
+  document.querySelector("#myName").textContent = you.name;
+  document.querySelector("#myRecord").textContent = recordText(you.stats);
+  document.querySelector("#myBullets").textContent = you.bullets;
+  document.querySelector("#myReady").textContent = you.ready ? "선택 완료" : "선택 전";
+  document.querySelector("#myAmmoDots").innerHTML = ammoDots(you.bullets);
+
+  document.querySelector("#opponentName").textContent = opponent ? opponent.name : "대기 중";
+  document.querySelector("#opponentRecord").textContent = opponent ? recordText(opponent.stats) : "0승 0패 0무";
+  document.querySelector("#opponentBullets").textContent = opponent ? opponent.bullets : 0;
+  document.querySelector("#opponentReady").textContent = opponent
+    ? opponent.ready ? "선택 완료" : "선택 전"
+    : "대기 중";
+  document.querySelector("#opponentAmmoDots").innerHTML = ammoDots(opponent ? opponent.bullets : 0);
+
+  document.querySelector("#resultText").textContent = state.result
+    ? `${state.result.round}라운드: ${state.result.p1.name} ${state.result.p1.action} / ${state.result.p2.name} ${state.result.p2.action}`
+    : "";
+
+  applyAppearance(myCard, you.appearance);
+  applyAppearance(opponentCard, opponent ? opponent.appearance : { color: "cyan", shape: "round" });
+  updateDuel(state, opponent);
+  restartBtn.classList.toggle("hidden", state.status !== "gameover");
+  updateActionButtons(state);
+}
+
+function ammoDots(count) {
+  return Array.from({ length: Math.min(count, 6) }, () => '<span class="ammo-dot"></span>').join("");
+}
+
+function updateDuel(state, opponent) {
+  myCard.classList.toggle("ready", state.you.ready);
+  opponentCard.classList.toggle("ready", Boolean(opponent && opponent.ready));
+  myCard.classList.remove(...stateClasses);
+  opponentCard.classList.remove(...stateClasses);
+  document.querySelector("#myDeathLabel").textContent = "";
+  document.querySelector("#opponentDeathLabel").textContent = "";
+
+  const myLastAction = document.querySelector("#myLastAction");
+  const opponentLastAction = document.querySelector("#opponentLastAction");
+  myCard.classList.remove(...effectClasses);
+  opponentCard.classList.remove(...effectClasses);
+
+  if (!state.result) {
+    myLastAction.textContent = "?";
+    opponentLastAction.textContent = "?";
+    return;
+  }
+
+  const resultPlayers = [state.result.p1, state.result.p2];
+  const mine = resultPlayers.find(player => player.id === state.you.id);
+  const theirs = resultPlayers.find(player => player.id !== state.you.id);
+  myLastAction.textContent = actionMarks[mine.action] || mine.action;
+  opponentLastAction.textContent = actionMarks[theirs.action] || theirs.action;
+
+  if (state.result.round !== lastResultRound) {
+    lastResultRound = state.result.round;
+    arena.classList.remove("flash");
+    myCard.classList.remove(...effectClasses);
+    opponentCard.classList.remove(...effectClasses);
+    void arena.offsetWidth;
+    arena.classList.add("flash");
+    myCard.classList.add(actionEffects[mine.action]);
+    opponentCard.classList.add(actionEffects[theirs.action]);
+  }
+
+  if (state.status === "gameover") {
+    const myWon = state.result.winnerId === state.you.id;
+    const opponentWon = opponent && state.result.winnerId === opponent.id;
+    const myDead = state.result.loserId === state.you.id;
+    const opponentDead = opponent && state.result.loserId === opponent.id;
+    const deathClass = state.result.defeatBy === "gas" ? "dead-gas" : "dead-gun";
+
+    myCard.classList.toggle("winner", myWon);
+    opponentCard.classList.toggle("winner", opponentWon);
+    myCard.classList.toggle("dead", myDead);
+    opponentCard.classList.toggle("dead", opponentDead);
+    if (myDead) {
+      myCard.classList.add(deathClass);
+      document.querySelector("#myDeathLabel").textContent = state.result.defeatBy === "gas" ? "가스에 당함" : "총에 맞음";
+    }
+    if (opponentDead) {
+      opponentCard.classList.add(deathClass);
+      document.querySelector("#opponentDeathLabel").textContent = state.result.defeatBy === "gas" ? "가스에 당함" : "총에 맞음";
+    }
+  }
+}
+
+function updateActionButtons(state) {
+  const disabled = state.status !== "playing" || state.you.ready;
+  for (const button of actionButtons) {
+    const action = button.dataset.action;
+    let blocked = disabled;
+    if (action === "gun" && state.you.bullets < 1) blocked = true;
+    if (action === "gas" && state.you.bullets < 2) blocked = true;
+    button.disabled = blocked;
+  }
+}
+
+async function createRoom() {
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/rooms", {
+      name: playerName(),
+      code: createCodeInput.value.trim(),
+      appearance: selectedAppearance()
+    });
+    saveSession(data);
+    connect();
+    loadRoomList();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function createAiRoom() {
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/ai-room", {
+      name: playerName(),
+      code: createCodeInput.value.trim(),
+      appearance: selectedAppearance()
+    });
+    saveSession(data);
+    connect();
+    loadRoomList();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+async function joinRoom() {
+  lobbyError.textContent = "";
+  try {
+    const data = await api("/api/join", {
+      name: playerName(),
+      code: codeInput.value.trim(),
+      appearance: selectedAppearance()
+    });
+    saveSession(data);
+    connect();
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+function joinListedRoom(code) {
+  codeInput.value = code;
+  joinRoom();
+}
+
+async function chooseAction(action) {
+  if (!session || !currentState) return;
+  gameError.textContent = "";
+  try {
+    actionButtons.forEach(button => {
+      button.disabled = true;
+    });
+    await api("/api/action", { ...session, action });
+  } catch (error) {
+    gameError.textContent = error.message;
+    updateActionButtons(currentState);
+  }
+}
+
+async function restart() {
+  if (!session) return;
+  gameError.textContent = "";
+  try {
+    await api("/api/restart", session);
+  } catch (error) {
+    gameError.textContent = error.message;
+  }
+}
+
+async function leaveRoom() {
+  if (!session) {
+    showLobby();
+    return;
+  }
+
+  const leavingSession = session;
+  showLobby();
+  try {
+    await api("/api/leave", leavingSession);
+  } catch (error) {
+    lobbyError.textContent = error.message;
+  }
+}
+
+createBtn.addEventListener("click", createRoom);
+aiBtn.addEventListener("click", createAiRoom);
+joinBtn.addEventListener("click", joinRoom);
+refreshRoomsBtn.addEventListener("click", loadRoomList);
+restartBtn.addEventListener("click", restart);
+leaveBtn.addEventListener("click", leaveRoom);
+copyBtn.addEventListener("click", async () => {
+  if (!currentState) return;
+  await navigator.clipboard.writeText(currentState.code);
+  copyBtn.textContent = "완료";
+  setTimeout(() => {
+    copyBtn.textContent = "복사";
+  }, 900);
+});
+
+for (const button of actionButtons) {
+  button.addEventListener("click", () => chooseAction(button.dataset.action));
+}
+
+roomList.addEventListener("click", event => {
+  const button = event.target.closest("[data-room-code]");
+  if (!button || button.disabled) return;
+  joinListedRoom(button.dataset.roomCode);
+});
+
+codeInput.addEventListener("input", () => {
+  codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 4);
+});
+
+createCodeInput.addEventListener("input", () => {
+  createCodeInput.value = createCodeInput.value.replace(/\D/g, "").slice(0, 4);
+});
+
+colorInput.addEventListener("change", updatePreview);
+shapeInput.addEventListener("change", updatePreview);
+
+updatePreview();
+if (session) {
+  connect();
+} else {
+  startRoomListRefresh();
+}
