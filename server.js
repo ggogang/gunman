@@ -505,6 +505,21 @@ function legalActions(player) {
     .map(([key]) => key);
 }
 
+function weightedRandom(weightedChoices) {
+  const total = weightedChoices.reduce((sum, item) => sum + item.weight, 0);
+  let roll = Math.random() * total;
+  for (const item of weightedChoices) {
+    roll -= item.weight;
+    if (roll <= 0) return item.choice;
+  }
+  return weightedChoices[weightedChoices.length - 1].choice;
+}
+
+function addAiWeight(weights, choice, amount) {
+  if (!weights.has(choice)) return;
+  weights.set(choice, weights.get(choice) + amount);
+}
+
 function chooseAiAction(room) {
   const ai = room.players.find(player => player.isAi);
   if (!ai || ai.choice) return;
@@ -512,12 +527,35 @@ function chooseAiAction(room) {
   const opponent = room.players.find(player => player !== ai);
   const choices = legalActions(ai);
 
-  if (opponent && opponent.choice === "reload" && ai.bullets >= 1) {
-    ai.choice = "gun";
-    return;
+  const weights = new Map(choices.map(choice => [choice, 1]));
+  const opponentBullets = opponent ? opponent.bullets : 0;
+
+  if (ai.bullets === 0) {
+    addAiWeight(weights, "reload", 7);
+  } else if (ai.bullets === 1) {
+    addAiWeight(weights, "gun", 5);
+    addAiWeight(weights, "reload", 3);
+  } else {
+    addAiWeight(weights, "gas", 6);
+    addAiWeight(weights, "gun", 3);
   }
 
-  ai.choice = choices[Math.floor(Math.random() * choices.length)];
+  if (opponentBullets >= 1) {
+    addAiWeight(weights, "shield", 4);
+    addAiWeight(weights, "gas", ai.bullets >= 2 ? 2 : 0);
+  }
+
+  if (opponentBullets >= 2) {
+    addAiWeight(weights, "mask", 5);
+    addAiWeight(weights, "gas", ai.bullets >= 2 ? 2 : 0);
+  }
+
+  if (opponentBullets === 0 && ai.bullets >= 1) {
+    addAiWeight(weights, "gun", 4);
+    addAiWeight(weights, "gas", ai.bullets >= 2 ? 4 : 0);
+  }
+
+  ai.choice = weightedRandom([...weights.entries()].map(([choice, weight]) => ({ choice, weight })));
 }
 
 function choiceBeats(choice, opponentChoice) {
